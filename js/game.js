@@ -728,11 +728,46 @@ function onIncompletePaymentFound(payment) {
 // ── واجهة الدخول: الشارة + زر "Login with Pi" للضيوف ──
 const BUILD_ID = 'stars-v14';
 
-// ملاحظة بجانب زر الدخول
-(function(){
+// ملاحظة بجانب زر الدخول — تتبع لغة اللعبة
+// (إن وُجد المفتاح loginNote في js/i18n.js يُستعمل هو أولاً، وإلا نستعمل هذه الترجمات)
+const _LOGIN_NOTE = {
+  ar: 'التسجيل في المحاولة الثالثة', en: 'Login works on the 3rd try',
+  hi: 'तीसरी कोशिश में लॉगिन होगा', fr: 'Connexion à la 3e tentative',
+  es: 'El acceso funciona al 3.er intento', pt: 'O login funciona na 3ª tentativa',
+  ru: 'Вход срабатывает с 3-й попытки', tr: 'Giriş 3. denemede çalışır',
+  id: 'Login berhasil di percobaan ke-3', zh: '第三次尝试即可登录',
+  de: 'Anmeldung klappt im 3. Versuch', vi: 'Đăng nhập thành công ở lần thử thứ 3',
+  bn: 'তৃতীয় চেষ্টায় লগইন হবে', ur: 'تیسری کوشش میں لاگ ان ہوگا',
+  fa: 'ورود در تلاش سوم انجام می‌شود', ja: '3回目の試行でログインできます',
+  ko: '3번째 시도에 로그인됩니다', th: 'เข้าสู่ระบบสำเร็จในครั้งที่ 3',
+  tl: 'Gumagana ang login sa ika-3 subok',
+};
+function _uiLang() {
+  const cands = [];
+  try { cands.push(window.currentLang, window.curLang, window.LANG, window.lang); } catch (e) {}
+  try { ['lang', 'language', 'gameLang', 'sc_lang', 'appLang'].forEach(k => cands.push(localStorage.getItem(k))); } catch (e) {}
+  cands.push(document.documentElement.lang, navigator.language);
+  for (const c of cands) {
+    const l = String(c || '').toLowerCase().slice(0, 2);
+    if (l && _LOGIN_NOTE[l]) return l;
+  }
+  return 'en';
+}
+function _loginNoteText() {
+  try {
+    if (typeof i18n === 'function') {
+      const v = i18n('loginNote');
+      if (v && v !== 'loginNote' && !/undefined/.test(String(v))) return String(v);
+    }
+  } catch (e) {}
+  return _LOGIN_NOTE[_uiLang()];
+}
+(function () {
   const st = document.createElement('style');
-  st.textContent = '#btnPiLoginSplash::after{content:"التسجيل في المحاولة الثالثة";display:block;margin-top:3px;font-size:9px;font-weight:600;opacity:.85;direction:rtl;letter-spacing:0;}';
+  st.textContent = '#btnPiLoginSplash::after{content:attr(data-note);display:block;margin-top:3px;font-size:9px;font-weight:600;opacity:.85;letter-spacing:0;}';
   document.head.appendChild(st);
+  const upd = () => { const b = document.getElementById('btnPiLoginSplash'); if (b) b.setAttribute('data-note', _loginNoteText()); };
+  upd(); setInterval(upd, 2000);   // يتبع تغيّر اللغة أثناء اللعب
 })();
 
 // ينشئ العناصر الناقصة بنفسه حتى لو كان index.html نسخة قديمة
