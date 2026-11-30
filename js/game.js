@@ -754,7 +754,7 @@ function _loginToast(text, ok) {
   if (!t) {
     t = document.createElement('div');
     t.id = 'piTestToast';
-    t.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);max-width:86%;padding:9px 14px;border-radius:12px;font:12px/1.4 sans-serif;color:#fff;z-index:100000;text-align:center;white-space:pre-wrap;word-break:break-word;border:1px solid #fff4;';
+    t.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);max-width:86%;padding:9px 14px;border-radius:12px;font:11px/1.4 sans-serif;color:#fff;z-index:100000;text-align:center;white-space:pre-wrap;word-break:break-word;border:1px solid #fff4;';
     t.onclick = () => { t.style.display = 'none'; };
     document.body.appendChild(t);
   }
@@ -784,46 +784,70 @@ function _piLogin1() {
   piAuth({ stay: true }).then(ok => { if (ok && GS.piUser) _loginToast('Login 1 ✅ ' + GS.piUser.username, true); });
 }
 
-// الزران 2 و 3: استدعاء مباشر داخل الضغطة نفسها (بلا await قبله حتى لا تضيع "حركة المستخدم") وبلا مهلة/إعادة محاولة
+// معلومات البيئة تُرفق برسائل الفشل لمعرفة السبب (الأصل/الوضع/الإطار)
+function _loginEnv() {
+  let anc = 'n/a';
+  try { anc = Array.from(window.location.ancestorOrigins || []).join(', ') || 'none'; } catch (e) {}
+  return 'origin=' + location.origin + '\nparent=' + anc + '\nreferrer=' + (document.referrer || 'none') +
+         '\nsandbox=' + _inPiSandbox() + ' · init=' + (_piInited ? 'ok' : 'no') + (_piInitError ? ' (' + _piInitError + ')' : '');
+}
+
+// يراقب وعد Pi.authenticate: نجاح / خطأ / عدم رد خلال 20 ثانية (بعدها تُحرَّر الأزرار لتجربة غيره)
+let _loginRun = 0;
+function _watchAuth(tag, p, extra) {
+  const run = ++_loginRun;
+  _piAuthBusy = true; _setCornerBtnsBusy(true);
+  const tail = extra ? '\n' + extra : '';
+  let settled = false;
+  const release = () => { if (_loginRun === run) { _piAuthBusy = false; _setCornerBtnsBusy(false); } };
+  const timer = setTimeout(() => {
+    if (settled) return;
+    _loginToast(tag + ' ⏱ no answer from Pi Browser after 20s (no dialog appeared)\n' + _loginEnv() + tail, false);
+    release();
+  }, 20000);
+  Promise.resolve(p)
+    .then(async auth => { settled = true; clearTimeout(timer); await _piLoginSuccess(auth); _loginToast(tag + ' ✅ ' + auth.user.username + tail, true); })
+    .catch(e => { settled = true; clearTimeout(timer); _loginToast(tag + ' ❌ ' + _errText(e) + '\n' + _loginEnv() + tail, false); })
+    .finally(release);
+}
+
+// الزران 2 و 3: استدعاء مباشر داخل الضغطة نفسها (بلا await قبله) وبلا إعادة محاولة
 function _piLoginDirect(scopes, n) {
   const tag = 'Login ' + n;
   if (_piAuthBusy) { _loginToast(tag + ': another login is still running'); return; }
   if (typeof Pi === 'undefined') { _loginToast(tag + ' ❌ Pi SDK missing — open the game inside Pi Browser', false); return; }
   if (!_piInited) _initPi();
-  _piAuthBusy = true; _setCornerBtnsBusy(true);
   _loginToast(tag + ': waiting for Pi Browser…\n(scopes: ' + scopes.join(',') + ')');
   let p;
   try { p = Pi.authenticate(scopes, onIncompletePaymentFound); }
-  catch (e) { _piAuthBusy = false; _setCornerBtnsBusy(false); _loginToast(tag + ' ❌ ' + _errText(e), false); return; }
-  Promise.resolve(p)
-    .then(async auth => { await _piLoginSuccess(auth); _loginToast(tag + ' ✅ ' + auth.user.username, true); })
-    .catch(e => _loginToast(tag + ' ❌ ' + _errText(e), false))
-    .finally(() => { _piAuthBusy = false; _setCornerBtnsBusy(false); });
+  catch (e) { _loginToast(tag + ' ❌ ' + _errText(e) + '\n' + _loginEnv(), false); return; }
+  _watchAuth(tag, p);
 }
 
-// الزر 4: إعادة تهيئة الـSDK بوضع sandbox المعاكس للمكتشف
+// الزر 4: إعادة تهيئة الـSDK بوضع sandbox المعاكس للمكتشف ثم authenticate
 async function _piLoginReinit(n) {
   const tag = 'Login ' + n;
   if (_piAuthBusy) { _loginToast(tag + ': another login is still running'); return; }
   if (typeof Pi === 'undefined') { _loginToast(tag + ' ❌ Pi SDK missing — open the game inside Pi Browser', false); return; }
-  _piAuthBusy = true; _setCornerBtnsBusy(true);
   const sb = !_inPiSandbox();
+  _piAuthBusy = true; _setCornerBtnsBusy(true);
   try {
     _loginToast(tag + ': Pi.init(sandbox=' + sb + ')…');
     await Promise.race([Promise.resolve(Pi.init({ version: '2.0', sandbox: sb })), new Promise(r => setTimeout(r, 6000))]);
-    _loginToast(tag + ': waiting for Pi Browser… (sandbox=' + sb + ')');
-    const auth = await Pi.authenticate(['username', 'payments'], onIncompletePaymentFound);
-    await _piLoginSuccess(auth);
-    _loginToast(tag + ' ✅ ' + auth.user.username + '\n(worked with sandbox=' + sb + ')', true);
   } catch (e) {
-    _loginToast(tag + ' ❌ ' + _errText(e) + '\n(sandbox=' + sb + ')', false);
-  } finally {
     _piAuthBusy = false; _setCornerBtnsBusy(false);
+    _loginToast(tag + ' ❌ init: ' + _errText(e) + '\n' + _loginEnv(), false);
+    return;
   }
+  _loginToast(tag + ': waiting for Pi Browser… (sandbox=' + sb + ')');
+  let p;
+  try { p = Pi.authenticate(['username', 'payments'], onIncompletePaymentFound); }
+  catch (e) { _piAuthBusy = false; _setCornerBtnsBusy(false); _loginToast(tag + ' ❌ ' + _errText(e) + '\n' + _loginEnv(), false); return; }
+  _watchAuth(tag, p, '(worked with sandbox=' + sb + ')');
 }
 
 // ── واجهة الدخول: الشارة + أزرار "Login with Pi" للضيوف ──
-const BUILD_ID = 'login-test-v1';
+const BUILD_ID = 'login-test-v2';
 
 // ينشئ العناصر الناقصة بنفسه حتى لو كان index.html نسخة قديمة
 function _ensureLoginUI() {
@@ -839,8 +863,14 @@ function _ensureLoginUI() {
         b.style.cssText = 'position:absolute;' + def.pos + 'z-index:50;padding:7px 14px;font-size:11px;letter-spacing:0;display:none;touch-action:manipulation;';
         b.onclick = def.run;
         splash.appendChild(b);
-      } else if (!b.dataset.loginTest) {            // الزر الأصلي موجود في index.html: نضيف له إشعار الضغط فقط
+      } else if (!b.dataset.loginTest) {            // الزر الأصلي موجود في index.html: نضيف له إشعار الضغط ونفصله عن بقية الأزرار
         b.addEventListener('click', () => _loginToast('Login 1: tapped'));
+        b.textContent = def.label;
+        b.style.cssText += ';position:absolute;' + def.pos + 'right:auto;bottom:auto;z-index:50;';
+        if (def.pos.indexOf('right') === -1) b.style.right = 'auto';
+        if (def.pos.indexOf('left') === -1) b.style.left = 'auto';
+        if (def.pos.indexOf('top') === -1) b.style.top = 'auto';
+        if (def.pos.indexOf('bottom') === -1) b.style.bottom = 'auto';
       }
       b.dataset.loginTest = '1';
       b.classList.add('pi-corner-btn');
