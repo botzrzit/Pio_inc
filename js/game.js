@@ -815,17 +815,21 @@ async function piAuth(opts) {
       _piMsg('Pi SDK is not available. Please open the game inside Pi Browser and check your internet connection.');
       return false;
     }
-    if (!_initPi()) {
+    if (!(await _piReady())) {
       _piMsg('Pi.init failed: ' + (_piInitError || 'unknown error'));
       return false;
     }
 
     // مهلة قصيرة (14 ث) + إعادة محاولة تلقائية حتى 3 مرات مع إعادة تهيئة SDK:
     // الاتصال الأول بين اللعبة و Pi Browser كثيراً ما يضيع (كان ينجح في المحاولة الثالثة يدوياً)
-    const attempt = (ms) => Promise.race([
-      Pi.authenticate(['username', 'payments'], onIncompletePaymentFound),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('Login timed out')), ms))
-    ]);
+    const attempt = (ms) => {
+      const p = Pi.authenticate(['username', 'payments'], onIncompletePaymentFound);
+      p.catch(() => {});                               // رفض متأخر من محاولة أُهملت لا يُسبّب خطأً غير معالَج
+      return Promise.race([
+        p,
+        new Promise((_, rej) => setTimeout(() => rej(new Error('Login timed out')), ms))
+      ]);
+    };
     let auth = null, lastErr = null;
     for (let i = 0; i < 3 && !auth; i++) {
       try {
@@ -834,8 +838,8 @@ async function piAuth(opts) {
       } catch (err) {
         lastErr = err;
         console.warn('[Pi] auth attempt ' + (i + 1) + ' failed:', err && err.message);
-        _initPi(true);                                   // إعادة تهيئة الجسر قبل المحاولة التالية
-        await new Promise(r => setTimeout(r, 600));
+        await _piReady(true);                            // إعادة تهيئة الجسر وانتظارها قبل المحاولة التالية
+        await new Promise(r => setTimeout(r, 300));
       }
     }
     if (!auth) throw lastErr || new Error('Login failed');
@@ -3663,19 +3667,34 @@ function _inPiSandbox() {
 }
 
 let _piInitError = null;
+let _piInitPromise = null;
 function _initPi(force) {
   if (typeof Pi === 'undefined') return false;
   if (_piInited && !force) return true;
   try {
-    Pi.init({ version: '2.0', sandbox: _inPiSandbox() });
+    // Pi.init في SDK 2.0 يُرجع Promise: وثائق Pi تشترط انتظاره قبل أي استدعاء آخر (authenticate / createPayment)
+    const p = Pi.init({ version: '2.0', sandbox: _inPiSandbox() });
+    _piInitPromise = Promise.resolve(p).then(() => { _piInitError = null; }, e => {
+      _piInitError = (e && e.message) || String(e);
+      console.error('[Pi] init rejected:', e);
+    });
     _piInited = true; _piInitError = null;
     return true;
   } catch(e) {
     _piInited = false;
+    _piInitPromise = null;
     _piInitError = (e && e.message) || String(e);
     console.error('[Pi] init failed:', e);
     return false;
   }
+}
+// يهيّئ الـSDK (إن لزم) ثم ينتظر اكتمال Pi.init فعلياً (بحد أقصى 6 ثوانٍ كي لا نتجمد)
+async function _piReady(force) {
+  if (!_initPi(force)) return false;
+  try {
+    await Promise.race([_piInitPromise || Promise.resolve(), new Promise(r => setTimeout(r, 6000))]);
+  } catch(e) {}
+  return true;
 }
 
 function _loadPiSdk() {
