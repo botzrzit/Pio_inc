@@ -820,23 +820,26 @@ async function piAuth(opts) {
       return false;
     }
 
-    // مهلة 40 ثانية حتى لا يبقى الزر معلّقاً
-    const attempt = () => Promise.race([
+    // مهلة قصيرة (14 ث) + إعادة محاولة تلقائية حتى 3 مرات مع إعادة تهيئة SDK:
+    // الاتصال الأول بين اللعبة و Pi Browser كثيراً ما يضيع (كان ينجح في المحاولة الثالثة يدوياً)
+    const attempt = (ms) => Promise.race([
       Pi.authenticate(['username', 'payments'], onIncompletePaymentFound),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('Login timed out. Please try again.')), 40000))
+      new Promise((_, rej) => setTimeout(() => rej(new Error('Login timed out')), ms))
     ]);
-    let auth;
-    try {
-      auth = await attempt();
-    } catch (err) {
-      // "SDK was not initialized": نعيد التهيئة مرة واحدة ثم نحاول من جديد
-      if (/not initialized/i.test((err && err.message) || '')) {
-        if (!_initPi(true)) throw new Error('Pi.init failed: ' + (_piInitError || 'unknown error'));
-        auth = await attempt();
-      } else {
-        throw err;
+    let auth = null, lastErr = null;
+    for (let i = 0; i < 3 && !auth; i++) {
+      try {
+        _piMsg(i ? ('Retrying login… (' + (i + 1) + '/3)') : '');
+        auth = await attempt(i === 2 ? 30000 : 14000);
+      } catch (err) {
+        lastErr = err;
+        console.warn('[Pi] auth attempt ' + (i + 1) + ' failed:', err && err.message);
+        _initPi(true);                                   // إعادة تهيئة الجسر قبل المحاولة التالية
+        await new Promise(r => setTimeout(r, 600));
       }
     }
+    if (!auth) throw lastErr || new Error('Login failed');
+    _piMsg('');
 
     _piAccessToken = auth.accessToken;
     GS.piUser = auth.user;
@@ -895,7 +898,16 @@ function _callBackend(action, paymentId, txid) {
   });
 }
 
-function _piApprovePayment(paymentId) { _callBackend('approve', paymentId, null); }   // بدون await
+async function _piApprovePayment(paymentId) {
+  // الموافقة يجب أن تصل لخادم Pi خلال ~60 ثانية، وإلا تبقى الشاشة على "التحضير للدفع": نعيد المحاولة عند الفشل
+  for (let i = 0; i < 4; i++) {
+    const res = await _callBackend('approve', paymentId, null);
+    if (res && res.ok) return true;
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  console.error('[Pi] approve failed after retries — تحقق من CORS ومن PI_API_KEY في Netlify');
+  return false;
+}
 function _piCancelPayment(paymentId)  { _callBackend('cancel',  paymentId, null); }
 
 // ── إكمال الدفعة: المكافأة تُمنح فقط إذا أكّد الخادم ──
@@ -929,7 +941,9 @@ async function buy(item, amount) {
   const paymentCallbacks = {
     onReadyForServerApproval: (paymentId) => {
       console.log('[Pi] onReadyForServerApproval:', paymentId);
-      _piApprovePayment(paymentId);
+      _piApprovePayment(paymentId).then(ok => {
+        if (!ok) { _piCancelPayment(paymentId); alert(i18n('payErr')); }   // لا نترك شاشة الدفع معلّقة إن فشل الخادم
+      });
     },
     onReadyForServerCompletion: async (paymentId, txid) => {
       console.log('[Pi] onReadyForServerCompletion:', paymentId, txid);
