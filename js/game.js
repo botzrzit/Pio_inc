@@ -725,156 +725,27 @@ function onIncompletePaymentFound(payment) {
   else _piCancelPayment(paymentId);
 }
 
-// ══════════════════════════════════════════════════════
-//  أزرار تسجيل دخول تجريبية: واحد في كل زاوية (الأصلي أعلى اليسار).
-//  كل زر يستعمل طريقة مختلفة ويُظهر إشعاراً بنتيجته. بعد معرفة الزر الذي يعمل نُبقيه ونحذف الباقي.
-//    1 (أعلى اليسار)  : الطريقة الأصلية (انتظار + مهلة + 3 محاولات)
-//    2 (أعلى اليمين)  : Pi.authenticate مباشرة داخل الضغطة، صلاحيات username+payments، بلا مهلة ولا إعادة
-//    3 (أسفل اليسار)  : مثل 2 لكن بصلاحية username فقط
-//    4 (أسفل اليمين)  : إعادة Pi.init بوضع sandbox المعاكس للمكتشف ثم authenticate
-// ══════════════════════════════════════════════════════
-const LOGIN_TEST_BTNS = [
-  { id:'btnPiLoginSplash', label:'🔐 Login 1', pos:'top:16px;left:14px;',     run: () => _piLogin1() },
-  { id:'btnPiLogin2',      label:'🔐 Login 2', pos:'top:16px;right:14px;',    run: () => _piLoginDirect(['username', 'payments'], 2) },
-  { id:'btnPiLogin3',      label:'🔐 Login 3', pos:'bottom:26px;left:14px;',  run: () => _piLoginDirect(['username'], 3) },
-  { id:'btnPiLogin4',      label:'🔐 Login 4', pos:'bottom:26px;right:14px;', run: () => _piLoginReinit(4) },
-];
+// ── واجهة الدخول: الشارة + زر "Login with Pi" للضيوف ──
+const BUILD_ID = 'stars-v14';
 
-function _errText(e) {
-  if (!e) return 'unknown error';
-  if (typeof e === 'string') return e;
-  return e.message || (function () { try { return JSON.stringify(e); } catch (x) { return String(e); } })();
-}
-
-// إشعار صغير أعلى الشاشة (اضغط عليه لإغلاقه)
-let _toastTimer = null;
-function _loginToast(text, ok) {
-  console.log('[LoginTest]', text);
-  let t = document.getElementById('piTestToast');
-  if (!t) {
-    t = document.createElement('div');
-    t.id = 'piTestToast';
-    t.style.cssText = 'position:fixed;top:60px;left:50%;transform:translateX(-50%);max-width:86%;padding:9px 14px;border-radius:12px;font:11px/1.4 sans-serif;color:#fff;z-index:100000;text-align:center;white-space:pre-wrap;word-break:break-word;border:1px solid #fff4;';
-    t.onclick = () => { t.style.display = 'none'; };
-    document.body.appendChild(t);
-  }
-  t.style.background = ok === true ? 'rgba(20,110,40,.95)' : ok === false ? 'rgba(140,20,20,.95)' : 'rgba(30,30,30,.92)';
-  t.textContent = text;
-  t.style.display = 'block';
-  clearTimeout(_toastTimer);
-  _toastTimer = setTimeout(() => { t.style.display = 'none'; }, ok === undefined ? 20000 : 12000);
-}
-
-function _setCornerBtnsBusy(busy) {
-  document.querySelectorAll('.pi-corner-btn').forEach(b => { b.disabled = busy; b.style.opacity = busy ? '0.6' : ''; });
-}
-
-// ما يحدث بعد نجاح أي طريقة (نفس ما كان يفعله piAuth)
-async function _piLoginSuccess(auth) {
-  _piAccessToken = auth.accessToken;
-  GS.piUser = auth.user;
-  loadLocal();
-  await cloudLoad();
-  _updatePiUI();
-}
-
-// الزر 1: الطريقة الأصلية
-function _piLogin1() {
-  _loginToast('Login 1: tapped…');
-  piAuth({ stay: true }).then(ok => { if (ok && GS.piUser) _loginToast('Login 1 ✅ ' + GS.piUser.username, true); });
-}
-
-// معلومات البيئة تُرفق برسائل الفشل لمعرفة السبب (الأصل/الوضع/الإطار)
-function _loginEnv() {
-  let anc = 'n/a';
-  try { anc = Array.from(window.location.ancestorOrigins || []).join(', ') || 'none'; } catch (e) {}
-  return 'origin=' + location.origin + '\nparent=' + anc + '\nreferrer=' + (document.referrer || 'none') +
-         '\nsandbox=' + _inPiSandbox() + ' · init=' + (_piInited ? 'ok' : 'no') + (_piInitError ? ' (' + _piInitError + ')' : '');
-}
-
-// يراقب وعد Pi.authenticate: نجاح / خطأ / عدم رد خلال 20 ثانية (بعدها تُحرَّر الأزرار لتجربة غيره)
-let _loginRun = 0;
-function _watchAuth(tag, p, extra) {
-  const run = ++_loginRun;
-  _piAuthBusy = true; _setCornerBtnsBusy(true);
-  const tail = extra ? '\n' + extra : '';
-  let settled = false;
-  const release = () => { if (_loginRun === run) { _piAuthBusy = false; _setCornerBtnsBusy(false); } };
-  const timer = setTimeout(() => {
-    if (settled) return;
-    _loginToast(tag + ' ⏱ no answer from Pi Browser after 20s (no dialog appeared)\n' + _loginEnv() + tail, false);
-    release();
-  }, 20000);
-  Promise.resolve(p)
-    .then(async auth => { settled = true; clearTimeout(timer); await _piLoginSuccess(auth); _loginToast(tag + ' ✅ ' + auth.user.username + tail, true); })
-    .catch(e => { settled = true; clearTimeout(timer); _loginToast(tag + ' ❌ ' + _errText(e) + '\n' + _loginEnv() + tail, false); })
-    .finally(release);
-}
-
-// الزران 2 و 3: استدعاء مباشر داخل الضغطة نفسها (بلا await قبله) وبلا إعادة محاولة
-function _piLoginDirect(scopes, n) {
-  const tag = 'Login ' + n;
-  if (_piAuthBusy) { _loginToast(tag + ': another login is still running'); return; }
-  if (typeof Pi === 'undefined') { _loginToast(tag + ' ❌ Pi SDK missing — open the game inside Pi Browser', false); return; }
-  if (!_piInited) _initPi();
-  _loginToast(tag + ': waiting for Pi Browser…\n(scopes: ' + scopes.join(',') + ')');
-  let p;
-  try { p = Pi.authenticate(scopes, onIncompletePaymentFound); }
-  catch (e) { _loginToast(tag + ' ❌ ' + _errText(e) + '\n' + _loginEnv(), false); return; }
-  _watchAuth(tag, p);
-}
-
-// الزر 4: إعادة تهيئة الـSDK بوضع sandbox المعاكس للمكتشف ثم authenticate
-async function _piLoginReinit(n) {
-  const tag = 'Login ' + n;
-  if (_piAuthBusy) { _loginToast(tag + ': another login is still running'); return; }
-  if (typeof Pi === 'undefined') { _loginToast(tag + ' ❌ Pi SDK missing — open the game inside Pi Browser', false); return; }
-  const sb = !_inPiSandbox();
-  _piAuthBusy = true; _setCornerBtnsBusy(true);
-  try {
-    _loginToast(tag + ': Pi.init(sandbox=' + sb + ')…');
-    await Promise.race([Promise.resolve(Pi.init({ version: '2.0', sandbox: sb })), new Promise(r => setTimeout(r, 6000))]);
-  } catch (e) {
-    _piAuthBusy = false; _setCornerBtnsBusy(false);
-    _loginToast(tag + ' ❌ init: ' + _errText(e) + '\n' + _loginEnv(), false);
-    return;
-  }
-  _loginToast(tag + ': waiting for Pi Browser… (sandbox=' + sb + ')');
-  let p;
-  try { p = Pi.authenticate(['username', 'payments'], onIncompletePaymentFound); }
-  catch (e) { _piAuthBusy = false; _setCornerBtnsBusy(false); _loginToast(tag + ' ❌ ' + _errText(e) + '\n' + _loginEnv(), false); return; }
-  _watchAuth(tag, p, '(worked with sandbox=' + sb + ')');
-}
-
-// ── واجهة الدخول: الشارة + أزرار "Login with Pi" للضيوف ──
-const BUILD_ID = 'login-test-v2';
+// ملاحظة بجانب زر الدخول
+(function(){
+  const st = document.createElement('style');
+  st.textContent = '#btnPiLoginSplash::after{content:"التسجيل في المحاولة الثالثة";display:block;margin-top:3px;font-size:9px;font-weight:600;opacity:.85;direction:rtl;letter-spacing:0;}';
+  document.head.appendChild(st);
+})();
 
 // ينشئ العناصر الناقصة بنفسه حتى لو كان index.html نسخة قديمة
 function _ensureLoginUI() {
   const splash = document.getElementById('splash');
-  if (splash) {
-    for (const def of LOGIN_TEST_BTNS) {
-      let b = document.getElementById(def.id);
-      if (!b) {
-        b = document.createElement('button');
-        b.id = def.id;
-        b.className = 'pi-btn';
-        b.textContent = def.label;
-        b.style.cssText = 'position:absolute;' + def.pos + 'z-index:50;padding:7px 14px;font-size:11px;letter-spacing:0;display:none;touch-action:manipulation;';
-        b.onclick = def.run;
-        splash.appendChild(b);
-      } else if (!b.dataset.loginTest) {            // الزر الأصلي موجود في index.html: نضيف له إشعار الضغط ونفصله عن بقية الأزرار
-        b.addEventListener('click', () => _loginToast('Login 1: tapped'));
-        b.textContent = def.label;
-        b.style.cssText += ';position:absolute;' + def.pos + 'right:auto;bottom:auto;z-index:50;';
-        if (def.pos.indexOf('right') === -1) b.style.right = 'auto';
-        if (def.pos.indexOf('left') === -1) b.style.left = 'auto';
-        if (def.pos.indexOf('top') === -1) b.style.top = 'auto';
-        if (def.pos.indexOf('bottom') === -1) b.style.bottom = 'auto';
-      }
-      b.dataset.loginTest = '1';
-      b.classList.add('pi-corner-btn');
-    }
+  if (splash && !document.getElementById('btnPiLoginSplash')) {
+    const b = document.createElement('button');
+    b.id = 'btnPiLoginSplash';
+    b.className = 'pi-btn';
+    b.textContent = '🔐 Login with Pi';
+    b.style.cssText = 'position:absolute;top:16px;left:14px;z-index:5;padding:7px 14px;font-size:11px;letter-spacing:0;display:none;';
+    b.onclick = () => piAuth({ stay: true });
+    splash.appendChild(b);
   }
   const login = document.getElementById('piLogin');
   if (login && !document.getElementById('piLoginMsg')) {
@@ -906,11 +777,12 @@ function _updatePiUI() {
   _ensureLoginUI();
   _updateBuildInfo();
   const badge = document.getElementById('piUserBadge');
+  const btn   = document.getElementById('btnPiLoginSplash');
   if (badge) {
     if (GS.piUser) { badge.textContent = 'π ' + GS.piUser.username; badge.style.display = 'block'; }
     else badge.style.display = 'none';
   }
-  document.querySelectorAll('.pi-corner-btn').forEach(b => { b.style.display = GS.piUser ? 'none' : 'block'; });
+  if (btn) btn.style.display = GS.piUser ? 'none' : 'block';
 }
 
 function _piMsg(text) {
@@ -942,7 +814,7 @@ async function piAuth(opts) {
   if (_piAuthBusy) return false;
   _piAuthBusy = true;
   _piMsg('');
-  const btns = document.querySelectorAll('.pi-btn, .pi-corner-btn, #btnPiLoginSplash');
+  const btns = document.querySelectorAll('.pi-btn, #btnPiLoginSplash');
   btns.forEach(b => { b.disabled = true; b.style.opacity = '0.6'; });
   try {
     await _loadPiSdk();
@@ -950,35 +822,28 @@ async function piAuth(opts) {
       _piMsg('Pi SDK is not available. Please open the game inside Pi Browser and check your internet connection.');
       return false;
     }
-    if (!(await _piReady())) {
+    if (!_initPi()) {
       _piMsg('Pi.init failed: ' + (_piInitError || 'unknown error'));
       return false;
     }
 
-    // مهلة قصيرة (14 ث) + إعادة محاولة تلقائية حتى 3 مرات مع إعادة تهيئة SDK:
-    // الاتصال الأول بين اللعبة و Pi Browser كثيراً ما يضيع (كان ينجح في المحاولة الثالثة يدوياً)
-    const attempt = (ms) => {
-      const p = Pi.authenticate(['username', 'payments'], onIncompletePaymentFound);
-      p.catch(() => {});                               // رفض متأخر من محاولة أُهملت لا يُسبّب خطأً غير معالَج
-      return Promise.race([
-        p,
-        new Promise((_, rej) => setTimeout(() => rej(new Error('Login timed out')), ms))
-      ]);
-    };
-    let auth = null, lastErr = null;
-    for (let i = 0; i < 3 && !auth; i++) {
-      try {
-        _piMsg(i ? ('Retrying login… (' + (i + 1) + '/3)') : '');
-        auth = await attempt(i === 2 ? 30000 : 14000);
-      } catch (err) {
-        lastErr = err;
-        console.warn('[Pi] auth attempt ' + (i + 1) + ' failed:', err && err.message);
-        await _piReady(true);                            // إعادة تهيئة الجسر وانتظارها قبل المحاولة التالية
-        await new Promise(r => setTimeout(r, 300));
+    // مهلة 40 ثانية حتى لا يبقى الزر معلّقاً
+    const attempt = () => Promise.race([
+      Pi.authenticate(['username', 'payments'], onIncompletePaymentFound),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('Login timed out. Please try again.')), 40000))
+    ]);
+    let auth;
+    try {
+      auth = await attempt();
+    } catch (err) {
+      // "SDK was not initialized": نعيد التهيئة مرة واحدة ثم نحاول من جديد
+      if (/not initialized/i.test((err && err.message) || '')) {
+        if (!_initPi(true)) throw new Error('Pi.init failed: ' + (_piInitError || 'unknown error'));
+        auth = await attempt();
+      } else {
+        throw err;
       }
     }
-    if (!auth) throw lastErr || new Error('Login failed');
-    _piMsg('');
 
     _piAccessToken = auth.accessToken;
     GS.piUser = auth.user;
@@ -3802,34 +3667,19 @@ function _inPiSandbox() {
 }
 
 let _piInitError = null;
-let _piInitPromise = null;
 function _initPi(force) {
   if (typeof Pi === 'undefined') return false;
   if (_piInited && !force) return true;
   try {
-    // Pi.init في SDK 2.0 يُرجع Promise: وثائق Pi تشترط انتظاره قبل أي استدعاء آخر (authenticate / createPayment)
-    const p = Pi.init({ version: '2.0', sandbox: _inPiSandbox() });
-    _piInitPromise = Promise.resolve(p).then(() => { _piInitError = null; }, e => {
-      _piInitError = (e && e.message) || String(e);
-      console.error('[Pi] init rejected:', e);
-    });
+    Pi.init({ version: '2.0', sandbox: _inPiSandbox() });
     _piInited = true; _piInitError = null;
     return true;
   } catch(e) {
     _piInited = false;
-    _piInitPromise = null;
     _piInitError = (e && e.message) || String(e);
     console.error('[Pi] init failed:', e);
     return false;
   }
-}
-// يهيّئ الـSDK (إن لزم) ثم ينتظر اكتمال Pi.init فعلياً (بحد أقصى 6 ثوانٍ كي لا نتجمد)
-async function _piReady(force) {
-  if (!_initPi(force)) return false;
-  try {
-    await Promise.race([_piInitPromise || Promise.resolve(), new Promise(r => setTimeout(r, 6000))]);
-  } catch(e) {}
-  return true;
 }
 
 function _loadPiSdk() {
