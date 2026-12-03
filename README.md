@@ -1,45 +1,58 @@
-🌌 Neon Orbit
+# Super Pio v2.0
 
-Switch Orbits. Collect Crystals. Survive the Cosmos!
+## Setup Instructions
 
-Neon Orbit is a fast-paced, one-tap arcade game where timing, precision, and quick reflexes determine your survival. Navigate through glowing cosmic orbits, collect valuable crystals, dodge deadly mines, and challenge powerful bosses across four unique neon worlds.
+### 1. Host the game
+The game requires a web server (due to asset loading).
+- Use VS Code Live Server extension
+- Or: `python3 -m http.server 8080` in the project folder
+- Or deploy to GitHub Pages / Netlify
 
-🎮 Play Now: "Neon Orbit" (https://neon-orbit.supercowboy.workers.dev/)
+### 2. Supabase Database Setup
+Run this SQL in your Supabase project:
 
-✨ Features
+```sql
+CREATE TABLE IF NOT EXISTS players (
+  pi_uid TEXT PRIMARY KEY,
+  pi_username TEXT,
+  max_level INTEGER DEFAULT 1,
+  coins INTEGER DEFAULT 0,
+  lives INTEGER DEFAULT 3,
+  world_progress JSONB DEFAULT '{"1":0,"2":0,"3":0,"4":0}',
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
 
-- One-Tap Gameplay: Switch between glowing orbits with simple controls.
-- Four Cosmic Worlds: Explore colorful neon environments.
-- Collect Crystals: Gather gold crystals and increase your score.
-- Power-Ups: Discover shields and slow-motion abilities.
-- Dangerous Obstacles: Dodge mines and survive challenging encounters.
-- Boss Battles: Face powerful enemies and test your skills.
-- Unlockable Skins: Customize your space experience.
-- Daily Missions: Complete challenges and earn rewards.
-- Leaderboard: Compete with other players and climb the rankings.
-- 20 Languages: Enjoy the game in your preferred language.
+CREATE TABLE IF NOT EXISTS payments (
+  id SERIAL PRIMARY KEY,
+  payment_id TEXT,
+  pi_uid TEXT,
+  item TEXT,
+  amount NUMERIC,
+  status TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+```
 
-🕹️ How to Play
+### 3. Pi Network Setup
+- Update `SUPA_URL` and `SUPA_KEY` in `js/game.js`
+- Register your app on Pi Developer Portal
+- Set sandbox mode to false for production
 
-1. Tap the screen to switch between orbits.
-2. Collect glowing crystals to increase your score.
-3. Avoid dangerous mines and obstacles.
-4. Use power-ups to survive difficult situations.
-5. Defeat bosses and progress through the cosmic worlds.
-6. Complete missions and unlock new skins.
+## Features
+- 4 Worlds × 10 Levels = **40 levels total**
+- World 1 (Nature): 2 min each
+- World 2 (Graveyard): 3 min each (Bat enemy exclusive)
+- World 3 (Winter): 4 min each
+- World 4 (Desert): 5 min each
+- **All 4 tilesets** with proper edge variants from Tile.svg
+- **Breakable blocks** with 3 hidden hearts per level
+- **Traps**: spikes, crumble tiles, gaps
+- **5 enemies**: Snail, Bee, Bat (graveyard only), Tuca, SpikeBee
+- **15 ammo pickups** per level, gun holds 5 shots
+- Pi Network login + Pi Testnet payments
+- Cloud save via Supabase
+- Portrait mode (game rotated 90° internally)
 
-🚀 Start Playing
-
-No complicated setup is needed. Open the game in your browser and start your cosmic adventure!
-
-👉 "PLAY NEON ORBIT" (https://neon-orbit.supercowboy.workers.dev/)
-
-🌠 Your Mission
-
-Survive the orbits, collect every crystal, defeat the bosses, and prove that you are the ultimate space explorer!
-
-One Tap. Endless Orbit. Infinite Challenges.
-
----
-
-Neon Orbit – A cosmic arcade adventure by Super Cowboy.
+## Controls
+- **Mobile**: On-screen buttons
+- **Keyboard**: Arrow keys / WASD, Space/Up to jump, Z/X to shoot
