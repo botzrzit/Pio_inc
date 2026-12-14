@@ -475,12 +475,13 @@ function springSprite(file) {
 // ── SETUP ROTATION (portrait device → landscape game) ──
 function setupRotation() {
   const dpr = window.devicePixelRatio || 1;
-  const sw  = window.innerWidth;   // portrait width  (narrow)
-  const sh  = window.innerHeight;  // portrait height (tall)
+  const sw  = window.innerWidth;
+  const sh  = window.innerHeight;
+  const rotate = sh > sw;
 
-  // Game runs LANDSCAPE: game width = sh, game height = sw
-  const GW = sh;  // game logical width
-  const GH = sw;  // game logical height
+  // Keep the existing landscape gameplay dimensions in either device orientation.
+  const GW = rotate ? sh : sw;
+  const GH = rotate ? sw : sh;
 
   // Canvas physical pixels = logical × dpr → sharp on any screen
   canvas.width  = Math.round(GW * dpr);
@@ -491,14 +492,14 @@ function setupRotation() {
   // Scale ctx so all draw calls use logical pixels
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  // Rotate the wrapper 90° to fill portrait screen
+  // Rotate the wrapper only when the device viewport is portrait.
   wrapper.style.width        = GW + 'px';
   wrapper.style.height       = GH + 'px';
   wrapper.style.transformOrigin = '0 0';
   // Place wrapper at left=sw then rotate 90deg → fills portrait screen with zero gaps
   wrapper.style.top  = '0px';
-  wrapper.style.left = sw + 'px';
-  wrapper.style.transform = 'rotate(90deg)';
+  wrapper.style.left = rotate ? sw + 'px' : '0px';
+  wrapper.style.transform = rotate ? 'rotate(90deg)' : 'none';
 }
 
 // فتح صفحة التطبيق على X (من متصفح Pi نستخدم متصفح النظام إن توفّر)
@@ -728,47 +729,16 @@ function onIncompletePaymentFound(payment) {
 // ── واجهة الدخول: الشارة + زر "Login with Pi" للضيوف ──
 const BUILD_ID = 'stars-v14';
 
-// ملاحظة بجانب زر الدخول — تتبع لغة اللعبة
-// (إن وُجد المفتاح loginNote في js/i18n.js يُستعمل هو أولاً، وإلا نستعمل هذه الترجمات)
-const _LOGIN_NOTE = {
-  ar: 'التسجيل في المحاولة الثالثة', en: 'Login works on the 3rd try',
-  hi: 'तीसरी कोशिश में लॉगिन होगा', fr: 'Connexion à la 3e tentative',
-  es: 'El acceso funciona al 3.er intento', pt: 'O login funciona na 3ª tentativa',
-  ru: 'Вход срабатывает с 3-й попытки', tr: 'Giriş 3. denemede çalışır',
-  id: 'Login berhasil di percobaan ke-3', zh: '第三次尝试即可登录',
-  de: 'Anmeldung klappt im 3. Versuch', vi: 'Đăng nhập thành công ở lần thử thứ 3',
-  bn: 'তৃতীয় চেষ্টায় লগইন হবে', ur: 'تیسری کوشش میں لاگ ان ہوگا',
-  fa: 'ورود در تلاش سوم انجام می‌شود', ja: '3回目の試行でログインできます',
-  ko: '3번째 시도에 로그인됩니다', th: 'เข้าสู่ระบบสำเร็จในครั้งที่ 3',
-  tl: 'Gumagana ang login sa ika-3 subok',
-};
-function _uiLang() {
-  const cands = [];
-  try { cands.push(window.currentLang, window.curLang, window.LANG, window.lang); } catch (e) {}
-  try { ['lang', 'language', 'gameLang', 'sc_lang', 'appLang'].forEach(k => cands.push(localStorage.getItem(k))); } catch (e) {}
-  cands.push(document.documentElement.lang, navigator.language);
-  for (const c of cands) {
-    const l = String(c || '').toLowerCase().slice(0, 2);
-    if (l && _LOGIN_NOTE[l]) return l;
-  }
-  return 'en';
+// Show actual SDK readiness instead of telling players to click three times.
+function _updatePiLoginButtons() {
+  const loading = !!_piSdkPromise && !_piInited;
+  document.querySelectorAll('[data-pi-auth], #btnPiLoginSplash').forEach(button => {
+    button.disabled = loading || _piAuthBusy;
+    button.setAttribute('aria-busy', String(button.disabled));
+    button.style.opacity = button.disabled ? '0.6' : '';
+    button.textContent = i18n('login');
+  });
 }
-function _loginNoteText() {
-  try {
-    if (typeof i18n === 'function') {
-      const v = i18n('loginNote');
-      if (v && v !== 'loginNote' && !/undefined/.test(String(v))) return String(v);
-    }
-  } catch (e) {}
-  return _LOGIN_NOTE[_uiLang()];
-}
-(function () {
-  const st = document.createElement('style');
-  st.textContent = '#btnPiLoginSplash::after{content:attr(data-note);display:block;margin-top:3px;font-size:9px;font-weight:600;opacity:.85;letter-spacing:0;}';
-  document.head.appendChild(st);
-  const upd = () => { const b = document.getElementById('btnPiLoginSplash'); if (b) b.setAttribute('data-note', _loginNoteText()); };
-  upd(); setInterval(upd, 2000);   // يتبع تغيّر اللغة أثناء اللعب
-})();
 
 // ينشئ العناصر الناقصة بنفسه حتى لو كان index.html نسخة قديمة
 function _ensureLoginUI() {
@@ -783,6 +753,19 @@ function _ensureLoginUI() {
     splash.appendChild(b);
   }
   const login = document.getElementById('piLogin');
+  // The opening screen's existing Open button stays available for guests.
+  if (login && !document.getElementById('btnPiLoginMain')) {
+    const b = document.createElement('button');
+    b.id = 'btnPiLoginMain';
+    b.type = 'button';
+    b.className = 'pi-btn';
+    b.setAttribute('data-pi-auth', '');
+    b.style.cssText = 'padding:10px 18px;font-size:13px;letter-spacing:0;margin:6px 0;';
+    b.onclick = () => piAuth();
+    const before = login.querySelector('#piLoginMsg');
+    if (before) login.insertBefore(b, before);
+    else login.appendChild(b);
+  }
   if (login && !document.getElementById('piLoginMsg')) {
     const m = document.createElement('div');
     m.id = 'piLoginMsg';
@@ -818,6 +801,7 @@ function _updatePiUI() {
     else badge.style.display = 'none';
   }
   if (btn) btn.style.display = GS.piUser ? 'none' : 'block';
+  _updatePiLoginButtons();
 }
 
 function _piMsg(text) {
@@ -849,37 +833,26 @@ async function piAuth(opts) {
   if (_piAuthBusy) return false;
   _piAuthBusy = true;
   _piMsg('');
-  const btns = document.querySelectorAll('.pi-btn, #btnPiLoginSplash');
-  btns.forEach(b => { b.disabled = true; b.style.opacity = '0.6'; });
+  _updatePiLoginButtons();
+  let timeout;
   try {
-    await _loadPiSdk();
-    if (typeof Pi === 'undefined') {
-      _piMsg('Pi SDK is not available. Please open the game inside Pi Browser and check your internet connection.');
-      return false;
-    }
-    if (!_initPi()) {
-      _piMsg('Pi.init failed: ' + (_piInitError || 'unknown error'));
+    // Keep the SDK call on the click stack whenever it is already initialized.
+    // A cold or recovered SDK load is shared with the background boot.
+    if (!_piInited && !(await _loadPiSdk())) {
+      _piMsg('Pi could not connect. Open the game inside Pi Browser and try again.');
       return false;
     }
 
-    // مهلة 40 ثانية حتى لا يبقى الزر معلّقاً
-    const attempt = () => Promise.race([
+    const auth = await Promise.race([
       Pi.authenticate(['username', 'payments'], onIncompletePaymentFound),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('Login timed out. Please try again.')), 40000))
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Login timed out. Please try again.')), 40000);
+      })
     ]);
-    let auth;
-    try {
-      auth = await attempt();
-    } catch (err) {
-      // "SDK was not initialized": نعيد التهيئة مرة واحدة ثم نحاول من جديد
-      if (/not initialized/i.test((err && err.message) || '')) {
-        if (!_initPi(true)) throw new Error('Pi.init failed: ' + (_piInitError || 'unknown error'));
-        auth = await attempt();
-      } else {
-        throw err;
-      }
+    clearTimeout(timeout);
+    if (!auth?.accessToken || !auth?.user?.uid || !auth?.user?.username) {
+      throw new Error('Pi did not return a complete sign-in response.');
     }
-
     _piAccessToken = auth.accessToken;
     GS.piUser = auth.user;
     loadLocal();
@@ -894,8 +867,9 @@ async function piAuth(opts) {
     if (document.getElementById('piLogin')?.classList.contains('active')) _addModeButton();
     return false;       // لا ندخل كضيف تلقائياً — اللاعب يقرر
   } finally {
+    clearTimeout(timeout);
     _piAuthBusy = false;
-    btns.forEach(b => { b.disabled = false; b.style.opacity = ''; });
+    _updatePiLoginButtons();
   }
 }
 
@@ -1121,7 +1095,8 @@ function buildWorldGrid() {
     nameEl.textContent = i18n('w' + w.id);
     const progEl = document.createElement('div');
     progEl.className = 'world-prog';
-    progEl.textContent = unlocked ? `${done}/10` : '🔒';
+    const total = w.id < WORLDS.length ? WORLDS[w.id].minLevel - w.minLevel : 101 - w.minLevel;
+    progEl.textContent = unlocked ? `${done}/${total}` : '🔒';
 
     card.appendChild(imgEl);
     card.appendChild(nameEl);
@@ -1492,6 +1467,9 @@ function buildWorld(ld) {
     solidTiles.push(t);
     return t;
   });
+
+  const worldFoe = spawnWorldFoe(ld, GS.curLevel);
+  if (worldFoe) enemies.push(worldFoe);
 
   // Decorative objects (no collision) — لا يتجاوز الأكسسوار حافة الحفرة
   window._decos = _densifyDecos(ld, _fitDecos(ld, decos));
@@ -2023,11 +2001,135 @@ function updCrumbles(dt) {
   }
 }
 
+// ── WORLD-SPECIFIC ENCOUNTERS ──
+// One optional encounter on selected stages, on existing safe ground only.
+// These use the same hitboxes, stomp, projectile and scoring paths as stock enemies.
+const WORLD_FOES = {
+  nature: {
+    type:'armadillo', w:30, h:27,
+    palette:['#272631','#85513c','#bf8d5a','#f8d07f','#ffe6ba','#58383a'],
+    art:['....oooo....','..oo222o....','.o233232o...','o23323232oo.','o23232321o1o','o12323221o4o','.o11111111oo','..o5o..o5o..'],
+  },
+  graveyard: {
+    type:'grave-crow', w:32, h:26,
+    palette:['#211c32','#493d69','#776498','#a48bb9','#ffc466','#c88459'],
+    art:['....o....oo.','...o2o..o21o','..o222oo2145','.o223222110o','o323221111o.','.o221110oo..','..ooooo.....','............'],
+  },
+  winter: {
+    type:'snow-hare', w:25, h:33,
+    palette:['#263851','#85aec9','#d6ebf0','#f2fbf6','#f9a7a4','#475477'],
+    art:['......o..o..','.....o2oo3o.','.....o4oo4o.','......o33oo.','....oo23353o','...o233333oo','.oo2333331o.','o322333221o.','.oooooooooo'],
+  },
+  desert: {
+    type:'dune-scorpion', w:32, h:26,
+    palette:['#37282e','#8e461e','#d07628','#fcb350','#ffe185','#764358'],
+    art:['.oooo.......','o322o.......','o32o........','.o2o........','..o2oo......','...o223oo.oo','..o232322o3o','..o212222o3o','..o5oo5o.oo.'],
+  },
+};
+
+function spawnWorldFoe(ld, level) {
+  const spec = WORLD_FOES[ld.theme];
+  if (!spec || ![3,8,13,18,23].includes((level - 1) % 25 + 1)) return null;
+  const G = ld.gndRow, start = ld.startCol || 1;
+  const lo = start + 15, hi = Math.min(ld.cols - 5, ld.goal.c - 13);
+  const clearance = col => {
+    if (ld.cells[G]?.[col] !== T.GND) return false;
+    for (let r = G - 4; r < G; r++) {
+      const v = ld.cells[r]?.[col];
+      if (v !== T.AIR && v !== T.COIN) return false;
+    }
+    return !(ld.spikeGroups || []).some(s => col >= s.c - 1 && col <= s.c + s.w) &&
+      !(ld.breakables || []).some(b => b.c === col && b.r >= G - 4 && b.r <= G) &&
+      !(ld.movers || []).some(m => col >= m.c && col <= m.c + m.span && m.r >= G - 4 && m.r <= G) &&
+      !(ld.secrets || []).some(z => Math.abs(z.starC - col) < 2) &&
+      !(ld.items || []).some(it => it.c === col && it.r >= G - 4) &&
+      !(ld.enemies || []).some(e => Math.abs(e.c - col) <= 2);
+  };
+  const candidates = [];
+  for (let c = lo + 2; c <= hi - 2; c++) {
+    let good = true;
+    for (let j = -2; j <= 2; j++) if (!clearance(c + j)) { good = false; break; }
+    if (good) candidates.push(c);
+  }
+  if (!candidates.length) return null;
+  const center = lo + (hi - lo) * (0.33 + ((level * 7) % 9) * 0.04);
+  const c = candidates.reduce((a,b) => Math.abs(b - center) < Math.abs(a - center) ? b : a);
+  const x = c * TS + (TS - spec.w) / 2;
+  const fly = spec.type === 'grave-crow';
+  const baseY = G * TS - spec.h;
+  return { type:spec.type, x, y:baseY - (fly ? 46 : 0), baseY, minX:x - TS*1.7, maxX:x + TS*1.7,
+    w:spec.w, h:spec.h, dir:1, frame:0, dead:false, fly, worldFoe:spec, phase:0, lift:0 };
+}
+
+function stepWorldFoe(e, dt) {
+  e.phase += dt;
+  const n = e.phase;
+  let speed, lift = 0;
+  switch (e.type) {
+    case 'armadillo':
+      // Slow walk then a clearly visible tuck-and-roll, never invulnerable.
+      speed = n % 120 < 77 ? 0.8 : 2; break;
+    case 'grave-crow':
+      // A predictable low sweep and climb; periodically descends within one tile of the ground.
+      lift = 10 + 36 * (0.5 + 0.5 * Math.cos(n * Math.PI / 54));
+      speed = 1.15; break;
+    case 'snow-hare': {
+      const p = n % 90;
+      lift = p < 35 ? Math.sin(Math.PI * p / 35) * 25 : 0;
+      speed = p < 35 ? 1.65 : 0.52;
+      break;
+    }
+    case 'dune-scorpion': {
+      const p = n % 98;
+      speed = p < 44 ? 0.9 : p < 68 ? 0 : 2.1;
+      break;
+    }
+  }
+  e.x += e.dir * speed * dt;
+  if (e.x >= e.maxX) { e.x = e.maxX; e.dir = -1; }
+  else if (e.x <= e.minX) { e.x = e.minX; e.dir = 1; }
+  e.y = e.baseY - lift;
+  e.lift = lift;
+  e.frame = Math.floor(n / 7) % 4;
+}
+
+function drawWorldFoe(e, ctx) {
+  const { palette, art } = e.worldFoe;
+  const rolling = e.type === 'armadillo' && e.phase % 120 >= 77;
+  const windup = e.type === 'dune-scorpion' && e.phase % 98 >= 44 && e.phase % 98 < 68;
+  const unit = Math.min(e.w / art[0].length, e.h / art.length);
+  ctx.save();
+  ctx.translate(Math.round(e.x + e.w / 2), Math.round(e.y + e.h));
+  ctx.scale(e.dir, 1);
+  if (rolling) {
+    // Compact shell silhouette remains centered inside the usual collision box.
+    ctx.fillStyle = palette[0]; ctx.fillRect(-10,-22,20,19);
+    ctx.fillRect(-7,-25,14,25);
+    ctx.fillStyle = palette[1]; ctx.fillRect(-7,-22,14,19);
+    ctx.fillStyle = palette[2]; ctx.fillRect(-5,-20,10,13);
+    ctx.fillStyle = palette[3]; ctx.fillRect(-5 + e.frame*3,-15,3,9);
+    ctx.restore(); return;
+  }
+  const bottom = (e.h - art.length * unit) * (e.fly ? 0.35 : 0);
+  for (let y = 0; y < art.length; y++) for (let x = 0; x < art[y].length; x++) {
+    const px = art[y][x];
+    if (px === '.') continue;
+    ctx.fillStyle = palette[px === 'o' ? 0 : Number(px)];
+    const wing = e.fly && x < 5 ? (e.frame % 2 ? 1 : -1) * unit : 0;
+    const crouch = windup && y > 3 ? -unit : 0;
+    ctx.fillRect(Math.round((x - art[y].length / 2) * unit), Math.round((y - art.length) * unit - bottom + wing + crouch),
+      Math.ceil(unit), Math.ceil(unit));
+  }
+  ctx.restore();
+}
+
 // ── ENEMY UPDATE ──
 function updEnemies(dt) {
   for (const e of enemies) {
     if (e.dead) continue;
     if (player && Math.abs(e.x - player.x) > 1500) continue;   // بعيد جداً عن اللاعب: لا حاجة لمحاكاته (المراحل أطول الآن)
+
+    if (e.worldFoe) { stepWorldFoe(e, dt); continue; }
 
     // Animation
     e.ft += dt;
@@ -2787,6 +2889,8 @@ function drawEnemies() {
     if (e.dead) continue;
     const W = parseInt(canvas.style.width)||canvas.width;
     if (e.x - camera.x > W || e.x + e.w - camera.x < 0) continue;
+
+    if (e.worldFoe) { drawWorldFoe(e, ctx); continue; }
 
     const img = SPR[e.type];
     if (!imgOK(img)) {
@@ -3702,33 +3806,56 @@ function _inPiSandbox() {
 }
 
 let _piInitError = null;
-function _initPi(force) {
-  if (typeof Pi === 'undefined') return false;
-  if (_piInited && !force) return true;
+async function _initPi() {
+  if (_piInited) return true;
+  if (typeof Pi === 'undefined' || typeof Pi.init !== 'function' ||
+      typeof Pi.authenticate !== 'function') return false;
   try {
-    Pi.init({ version: '2.0', sandbox: _inPiSandbox() });
-    _piInited = true; _piInitError = null;
+    // Pi's bridge setup is asynchronous; its promise is the readiness signal.
+    await Pi.init({ version: '2.0', sandbox: _inPiSandbox() });
+    _piInited = true;
+    _piInitError = null;
     return true;
-  } catch(e) {
-    _piInited = false;
+  } catch (e) {
     _piInitError = (e && e.message) || String(e);
-    console.error('[Pi] init failed:', e);
     return false;
   }
 }
 
-function _loadPiSdk() {
-  if (_piSdkPromise) return _piSdkPromise;
-  _piSdkPromise = new Promise(res => {
-    if (typeof Pi !== 'undefined') { _initPi(); return res(); }
-    const s = document.createElement('script');
-    s.src = 'https://sdk.minepi.com/pi-sdk.js';
-    s.async = true;
-    s.onload  = () => { _initPi(); res(); };
-    s.onerror = () => res();
-    document.head.appendChild(s);
-    setTimeout(res, 8000);            // لا ننتظر أكثر من 8 ثوانٍ
+function _downloadPiSdk() {
+  if (typeof Pi !== 'undefined') return Promise.resolve(true);
+  return new Promise(resolve => {
+    const script = document.createElement('script');
+    script.src = 'https://sdk.minepi.com/pi-sdk.js';
+    script.async = true;
+    let done = false;
+    const finish = ok => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      script.onload = script.onerror = null;
+      if (!ok) script.remove();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), 8000);
+    script.onload = () => finish(typeof Pi !== 'undefined');
+    script.onerror = () => finish(false);
+    document.head.appendChild(script);
   });
+}
+
+function _loadPiSdk() {
+  if (_piInited) return Promise.resolve(true);
+  if (_piSdkPromise) return _piSdkPromise;
+  _piSdkPromise = _downloadPiSdk()
+    .then(ok => ok && _initPi())
+    .catch(() => false)
+    .finally(() => {
+      // A rejected download/init cannot permanently poison the next tap.
+      _piSdkPromise = null;
+      _updatePiLoginButtons();
+    });
+  _updatePiLoginButtons();
   return _piSdkPromise;
 }
 
@@ -3812,7 +3939,10 @@ function ldProgress(p, txt) {
 }
 
 // ── PREVENT SCROLL / CONTEXT MENU ──
-document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', e => {
+  // The game canvas still traps gestures; scrollable menus must remain swipeable.
+  if (!e.target.closest?.('.levels-scroll-wrap, .shop-box, .lb-body') && e.cancelable) e.preventDefault();
+}, { passive: false });
 document.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('resize', () => { if (gameStatus === 'playing') setupRotation(); });
 
